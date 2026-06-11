@@ -1,0 +1,55 @@
+{
+  "name": "interview",
+  "display_name": "人物专访",
+  "description": "角色对话、人物专访、记者+受访者来回。金句标题（## \"...\"）+ Q&A 段落 + 克制风格。适合人物深度报道、CEO 专访、行业专家对谈。",
+  "suitable_for": [
+    "人物专访 / 创始人对谈",
+    "行业专家访谈",
+    "Q&A 形式的内容",
+    "需要金句作章节标题的深度报道",
+    "调性克制、不需要花哨装饰的内容"
+  ],
+
+  "colors": {
+    "accent": "rgb(180,150,90)",
+    "primary": "#111",
+    "primary_soft": "rgba(255,129,36,0.09)",
+    "primary_border": "rgb(255,129,36)",
+    "text": "#000",
+    "text_soft": "rgb(62,62,62)",
+    "muted": "#666",
+    "underline_yellow": "rgb(248,206,64)",
+    "divider": "rgba(0,0,0,0.08)",
+    "topic_chip_bg": "rgb(60,60,60)",
+    "placeholder_bg": "#fafafa",
+    "placeholder_border": "#d9d9d9",
+    "placeholder_text": "rgb(217,33,66)",
+    "placeholder_highlight": "rgb(255,254,213)"
+  },
+
+  "hero": {
+    "template": "topic-chip",
+    "title_size": "24px",
+    "title_color": "#111",
+    "default_topic": "",
+    "default_tagline": ""
+  },
+
+  "chapter": {
+    "template": "underline-accent",
+    "show_number": false,
+    "font_size": "20px"
+  },
+
+  "pull_quote": {
+    "enabled": true,
+    "template": "left-quote",
+    "font_size": "19px"
+  },
+
+  "subheading": {
+    "template": "yellow-underline"
+  },
+
+  "highlights": []
+}

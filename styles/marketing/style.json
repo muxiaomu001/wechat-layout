@@ -1,0 +1,51 @@
+{
+  "name": "marketing",
+  "display_name": "营销文",
+  "description": "产品介绍、动员文、长营销文。01/02/03 章节序号 + 列表盒 + 引用框 + 关键词金色高亮。适合 C 端动员、产品发布、活动通知、卖点罗列类内容。",
+  "suitable_for": [
+    "产品介绍 / 新品发布",
+    "动员文 / 行动呼吁",
+    "活动通知",
+    "有清晰卖点列表的内容",
+    "长营销文（4-6 个章节）"
+  ],
+
+  "colors": {
+    "accent": "rgb(214,168,65)",
+    "primary": "rgb(249,110,87)",
+    "primary_soft": "rgba(255,129,36,0.09)",
+    "primary_border": "rgb(255,129,36)",
+    "text": "#000",
+    "text_soft": "rgb(62,62,62)",
+    "muted": "#666",
+    "underline_yellow": "rgb(248,206,64)",
+    "divider": "rgba(0,0,0,0.1)",
+    "placeholder_bg": "#fafafa",
+    "placeholder_border": "#d9d9d9",
+    "placeholder_text": "rgb(217,33,66)",
+    "placeholder_highlight": "rgb(255,254,213)"
+  },
+
+  "hero": {
+    "template": "kicker-tagline",
+    "default_kicker": "AI|可以创作，但不能绕过|真人|。",
+    "default_tagline": "任何效率提升，都不应该建立在真人肖像被未经授权使用之上。",
+    "title_size": "26px"
+  },
+
+  "chapter": {
+    "template": "numbered-bar",
+    "show_number": true,
+    "font_size": "24px"
+  },
+
+  "pull_quote": {
+    "enabled": false
+  },
+
+  "subheading": {
+    "template": "yellow-underline"
+  },
+
+  "highlights": ["AI", "真人"]
+}

@@ -1,21 +1,29 @@
 #!/usr/bin/env node
+//
+// wechat-layout generator
+//
+// Usage:
+//   node scripts/generate.js --input article.md --out dist
+//
+// Optional flags:
+//   --style-dir <path>   额外的风格目录（除 skill 内置 styles/ 外）
+//   --save-style <name>  把当前文章 frontmatter 里的内联风格保存到 styles/<name>/style.json
+//
+// 文章 frontmatter 支持：
+//   style: marketing           # 字符串 → 加载 styles/marketing/style.json
+//   style: {"name":"foo",...}  # 内联 JSON 对象 → 当作完整 style 用
+//   tagline / kicker / topic / highlights → 覆盖该 style 的默认值
+//
 
 const fs = require("node:fs");
 const path = require("node:path");
 
-const styles = {
-  root: "box-sizing:border-box;font-size:16px;color:rgb(62,62,62);text-align:justify;",
-  p: "margin:0 0.5em 10px;padding:0;line-height:2em;color:#000;",
-  centerP: "margin:0 0.5em 8px;padding:0;text-align:center;line-height:2em;",
-  placeholder: "margin:18px 0.5em;padding:22px 14px;border:1px dashed #d9d9d9;text-align:center;line-height:2em;background:#fafafa;",
-  quote: "margin:22px 0.5em;padding:16px 18px;border-left:4px solid rgb(249,110,87);background:rgba(255,129,36,0.09);line-height:2em;",
-  list: "margin:16px 0.5em 22px;padding:16px 18px;border:1px solid rgb(255,129,36);background:rgba(255,129,36,0.09);line-height:2em;",
-  hr: "border-style:solid;border-width:1px 0 0;border-color:rgba(0,0,0,0.1);",
-};
+const SKILL_DIR = path.resolve(__dirname, "..");
 
 const args = parseArgs(process.argv.slice(2));
 if (!args.input || !args.out) {
   console.error("Usage: node scripts/generate.js --input <file.md> --out <dir>");
+  console.error("Optional: --style-dir <path>   --save-style <name>");
   process.exit(1);
 }
 
@@ -23,8 +31,14 @@ const inputPath = path.resolve(args.input);
 const outDir = path.resolve(args.out);
 const source = fs.readFileSync(inputPath, "utf8").replace(/\r\n/g, "\n");
 const { frontmatter, body } = splitFrontmatter(source);
-const article = parseArticle(body, frontmatter);
-const contentHtml = renderContent(article);
+
+const style = resolveStyle(frontmatter.style, args["style-dir"]);
+if (args["save-style"]) {
+  saveStyle(args["save-style"], style, args["style-dir"]);
+}
+
+const article = parseArticle(body, frontmatter, style);
+const contentHtml = renderContent(article, style);
 const placeholders = collectPlaceholders(article.blocks);
 
 fs.mkdirSync(outDir, { recursive: true });
@@ -34,6 +48,102 @@ fs.writeFileSync(path.join(outDir, "wechat-layout.html"), renderPreviewPage(arti
 fs.writeFileSync(path.join(outDir, "placeholders.md"), renderPlaceholders(placeholders), "utf8");
 
 console.log(`Generated ${outDir}`);
+console.log(`  style: ${style.name}${style.display_name ? ` (${style.display_name})` : ""}`);
+
+// ============================================================
+// 风格加载
+// ============================================================
+
+function resolveStyle(styleFromFm, extraStyleDir) {
+  if (!styleFromFm) {
+    return loadStyleByName("marketing", extraStyleDir);
+  }
+  if (typeof styleFromFm === "object") {
+    return normalizeStyle(styleFromFm);
+  }
+  const raw = String(styleFromFm).trim();
+  if (raw.startsWith("{")) {
+    try {
+      return normalizeStyle(JSON.parse(raw));
+    } catch (e) {
+      throw new Error(`内联 style JSON 解析失败: ${e.message}`);
+    }
+  }
+  return loadStyleByName(raw, extraStyleDir);
+}
+
+function loadStyleByName(name, extraStyleDir) {
+  const searchDirs = [];
+  if (extraStyleDir) searchDirs.push(path.resolve(extraStyleDir));
+  searchDirs.push(path.join(process.cwd(), "styles"));
+  searchDirs.push(path.join(SKILL_DIR, "styles"));
+
+  for (const dir of searchDirs) {
+    const candidate = path.join(dir, name, "style.json");
+    if (fs.existsSync(candidate)) {
+      const raw = JSON.parse(fs.readFileSync(candidate, "utf8"));
+      return normalizeStyle(raw);
+    }
+  }
+  throw new Error(
+    `找不到风格 "${name}"。已搜索：\n  ${searchDirs.map((d) => path.join(d, name, "style.json")).join("\n  ")}`,
+  );
+}
+
+function normalizeStyle(s) {
+  const defaults = defaultStyle();
+  const merged = {
+    ...defaults,
+    ...s,
+    colors: { ...defaults.colors, ...(s.colors || {}) },
+    hero: { ...defaults.hero, ...(s.hero || {}) },
+    chapter: { ...defaults.chapter, ...(s.chapter || {}) },
+    pull_quote: { ...defaults.pull_quote, ...(s.pull_quote || {}) },
+    subheading: { ...defaults.subheading, ...(s.subheading || {}) },
+  };
+  if (!Array.isArray(merged.highlights)) merged.highlights = [];
+  return merged;
+}
+
+function defaultStyle() {
+  return {
+    name: "default",
+    colors: {
+      accent: "rgb(214,168,65)",
+      primary: "rgb(249,110,87)",
+      primary_soft: "rgba(255,129,36,0.09)",
+      primary_border: "rgb(255,129,36)",
+      text: "#000",
+      text_soft: "rgb(62,62,62)",
+      muted: "#666",
+      underline_yellow: "rgb(248,206,64)",
+      divider: "rgba(0,0,0,0.1)",
+      placeholder_bg: "#fafafa",
+      placeholder_border: "#d9d9d9",
+      placeholder_text: "rgb(217,33,66)",
+      placeholder_highlight: "rgb(255,254,213)",
+      topic_chip_bg: "rgb(60,60,60)",
+    },
+    hero: { template: "minimal", title_size: "24px" },
+    chapter: { template: "numbered-bar", show_number: true, font_size: "24px" },
+    pull_quote: { enabled: false, template: "left-quote", font_size: "19px" },
+    subheading: { template: "yellow-underline" },
+    highlights: [],
+  };
+}
+
+function saveStyle(name, style, extraStyleDir) {
+  const root = extraStyleDir ? path.resolve(extraStyleDir) : path.join(process.cwd(), "styles");
+  const dir = path.join(root, name);
+  fs.mkdirSync(dir, { recursive: true });
+  const toWrite = { ...style, name };
+  fs.writeFileSync(path.join(dir, "style.json"), JSON.stringify(toWrite, null, 2) + "\n", "utf8");
+  console.log(`Saved style to ${path.join(dir, "style.json")}`);
+}
+
+// ============================================================
+// Markdown 解析
+// ============================================================
 
 function parseArgs(argv) {
   const parsed = {};
@@ -64,6 +174,12 @@ function splitFrontmatter(text) {
       fm[key] = true;
     } else if (value.startsWith("[") && value.endsWith("]")) {
       fm[key] = value.slice(1, -1).split(",").map((s) => s.trim().replace(/^"|"$|^'|'$/g, "")).filter(Boolean);
+    } else if (value.startsWith("{") && value.endsWith("}")) {
+      try {
+        fm[key] = JSON.parse(value);
+      } catch {
+        fm[key] = value;
+      }
     } else {
       fm[key] = value.replace(/^"|"$|^'|'$/g, "");
     }
@@ -71,10 +187,10 @@ function splitFrontmatter(text) {
   return { frontmatter: fm, body };
 }
 
-function parseArticle(markdown, frontmatter = {}) {
-  const styleName = (frontmatter.style || "marketing").toString();
-  const allowPullQuote = styleName === "interview";
+function parseArticle(markdown, frontmatter = {}, style = defaultStyle()) {
   const lines = markdown.split("\n");
+  const allowPullQuote = !!(style.pull_quote && style.pull_quote.enabled);
+
   let title = "";
   let subtitle = "";
   const blocks = [];
@@ -218,17 +334,21 @@ function parseArticle(markdown, frontmatter = {}) {
   flushTable();
   flushComment();
   return {
-    title: title || frontmatter.title || "@所有人，给你的肖像免费上保险",
+    title: title || frontmatter.title || "无题",
     subtitle: subtitle || frontmatter.subtitle || "",
     blocks,
     frontmatter,
   };
 }
 
-function renderContent(article) {
+// ============================================================
+// 渲染
+// ============================================================
+
+function renderContent(article, style) {
+  const ctx = buildRenderContext(article, style);
   const chunks = [];
-  const ctx = buildRenderContext(article);
-  chunks.push(`<section style="${styles.root}">`);
+  chunks.push(`<section style="box-sizing:border-box;font-size:16px;color:${ctx.text_soft};text-align:justify;">`);
   chunks.push(renderHero(article, ctx));
 
   let chapter = 0;
@@ -236,16 +356,14 @@ function renderContent(article) {
     if (block.type === "heading") {
       chapter += 1;
       chunks.push(renderChapter(chapter, block.text, ctx));
-    } else if (block.type === "topic") {
-      chunks.push(renderTopic(block.text));
     } else if (block.type === "pull-quote") {
       chunks.push(renderPullQuote(block.text, ctx));
     } else if (block.type === "subheading") {
-      chunks.push(renderSubheading(block.text));
+      chunks.push(renderSubheading(block.text, ctx));
     } else if (block.type === "paragraph") {
       chunks.push(renderParagraph(block.text, ctx));
     } else if (block.type === "placeholder") {
-      chunks.push(renderPlaceholder(block.text));
+      chunks.push(renderPlaceholder(block.text, ctx));
     } else if (block.type === "quote") {
       chunks.push(renderQuote(block.lines, ctx));
     } else if (block.type === "list") {
@@ -253,7 +371,7 @@ function renderContent(article) {
     } else if (block.type === "table") {
       chunks.push(renderTable(block.rows, ctx));
     } else if (block.type === "divider") {
-      chunks.push(`<hr style="${styles.hr}">`);
+      chunks.push(`<hr style="border-style:solid;border-width:1px 0 0;border-color:${ctx.divider};">`);
     }
   }
 
@@ -261,115 +379,169 @@ function renderContent(article) {
   return chunks.join("\n");
 }
 
-function buildRenderContext(article) {
+function buildRenderContext(article, style) {
   const fm = article.frontmatter || {};
-  const styleName = (fm.style || "marketing").toString();
-  const isInterview = styleName === "interview";
-  const defaultHighlights = isInterview ? [] : ["AI", "真人"];
-  let highlights;
-  if (Array.isArray(fm.highlights)) highlights = fm.highlights;
-  else if (fm.highlights === false) highlights = [];
-  else highlights = defaultHighlights;
-  const accent = isInterview ? "rgb(180,150,90)" : "rgb(214,168,65)";
+  const c = style.colors;
+  const highlights = Array.isArray(fm.highlights)
+    ? fm.highlights
+    : fm.highlights === false
+    ? []
+    : style.highlights || [];
+
   return {
-    style: styleName,
-    isInterview,
+    style,
+    accent: c.accent,
+    primary: c.primary,
+    primary_soft: c.primary_soft,
+    primary_border: c.primary_border,
+    text: c.text,
+    text_soft: c.text_soft,
+    muted: c.muted,
+    underline_yellow: c.underline_yellow,
+    divider: c.divider,
+    topic_chip_bg: c.topic_chip_bg || "rgb(60,60,60)",
+    placeholder_bg: c.placeholder_bg,
+    placeholder_border: c.placeholder_border,
+    placeholder_text: c.placeholder_text,
+    placeholder_highlight: c.placeholder_highlight,
+    kicker: fm.kicker !== undefined ? fm.kicker : style.hero.default_kicker,
+    tagline: fm.tagline !== undefined ? fm.tagline : style.hero.default_tagline,
+    topic: fm.topic !== undefined ? fm.topic : style.hero.default_topic,
+    heroTemplate: style.hero.template,
+    chapterTemplate: style.chapter.template,
+    chapterShowNumber: !!style.chapter.show_number,
+    chapterFontSize: style.chapter.font_size || "24px",
+    titleSize: style.hero.title_size || "24px",
+    titleColor: style.hero.title_color,
+    pullQuoteTemplate: style.pull_quote && style.pull_quote.template,
+    pullQuoteFontSize: (style.pull_quote && style.pull_quote.font_size) || "19px",
+    subheadingTemplate: style.subheading && style.subheading.template,
     highlights,
-    accent,
-    kicker: fm.kicker,
-    tagline: fm.tagline,
-    topic: fm.topic,
-    showHeroChapterNumber: !isInterview,
   };
 }
 
+// ----- Hero -----
+
 function renderHero(article, ctx) {
+  if (ctx.heroTemplate === "topic-chip") return renderHeroTopicChip(article, ctx);
+  if (ctx.heroTemplate === "kicker-tagline") return renderHeroKickerTagline(article, ctx);
+  return renderHeroMinimal(article, ctx);
+}
+
+function renderHeroKickerTagline(article, ctx) {
   const parts = [];
   if (article.subtitle) {
-    parts.push(`<p style="${styles.centerP}"><span style="font-size:14px;color:#333;text-decoration:underline 2px rgb(248,206,64);text-underline-offset:5px;">副标题：${escapeHtml(article.subtitle)}</span></p>`);
+    parts.push(`<p style="margin:0 0.5em 8px;padding:0;text-align:center;line-height:2em;"><span style="font-size:14px;color:#333;text-decoration:underline 2px ${ctx.underline_yellow};text-underline-offset:5px;">副标题：${escapeHtml(article.subtitle)}</span></p>`);
   }
-  if (ctx.isInterview) {
-    if (ctx.topic) {
-      parts.push(`<p style="${styles.centerP}"><span style="display:inline-block;padding:3px 12px;font-size:13px;color:#fff;background:rgb(60,60,60);letter-spacing:2px;">${escapeHtml(ctx.topic)}</span></p>`);
-    }
-    parts.push(`<p style="margin:14px 0.5em 6px;padding:0;text-align:center;line-height:1.5;"><span style="font-size:24px;color:#111;font-weight:bold;">${escapeHtml(article.title)}</span></p>`);
-    if (ctx.tagline) {
-      parts.push(`<p style="${styles.centerP}"><span style="font-size:15px;color:#666;">${escapeHtml(ctx.tagline)}</span></p>`);
-    }
-    parts.push(`<p style="margin:10px 0.5em 22px;padding:0;text-align:center;line-height:1;"><span style="display:inline-block;width:40px;height:2px;background:${ctx.accent};"></span></p>`);
-  } else {
-    const kicker = ctx.kicker === false ? "" : (ctx.kicker || "AI|可以创作，但不能绕过|真人|。");
-    if (kicker) {
-      const kickerHtml = renderKicker(kicker, ctx);
-      parts.push(`<p style="${styles.centerP}">${kickerHtml}</p>`);
-    }
-    parts.push(`<p style="${styles.centerP}"><span style="font-size:26px;color:rgb(249,110,87);font-weight:bold;">${escapeHtml(article.title)}</span></p>`);
-    const tagline = ctx.tagline === false ? "" : (ctx.tagline || "任何效率提升，都不应该建立在真人肖像被未经授权使用之上。");
-    if (tagline) {
-      parts.push(`<p style="${styles.centerP}"><span style="font-size:18px;color:#000;font-weight:bold;text-decoration:underline;">${escapeHtml(tagline)}</span></p>`);
-    }
+  if (ctx.kicker && ctx.kicker !== false) {
+    parts.push(`<p style="margin:0 0.5em 8px;padding:0;text-align:center;line-height:2em;">${renderKicker(ctx.kicker, ctx)}</p>`);
+  }
+  parts.push(`<p style="margin:0 0.5em 8px;padding:0;text-align:center;line-height:2em;"><span style="font-size:${ctx.style.hero.title_size || "26px"};color:${ctx.primary};font-weight:bold;">${escapeHtml(article.title)}</span></p>`);
+  if (ctx.tagline && ctx.tagline !== false) {
+    parts.push(`<p style="margin:0 0.5em 8px;padding:0;text-align:center;line-height:2em;"><span style="font-size:18px;color:${ctx.text};font-weight:bold;text-decoration:underline;">${escapeHtml(ctx.tagline)}</span></p>`);
+  }
+  return parts.join("\n");
+}
+
+function renderHeroTopicChip(article, ctx) {
+  const parts = [];
+  if (article.subtitle) {
+    parts.push(`<p style="margin:0 0.5em 8px;padding:0;text-align:center;line-height:2em;"><span style="font-size:14px;color:#333;text-decoration:underline 2px ${ctx.underline_yellow};text-underline-offset:5px;">副标题：${escapeHtml(article.subtitle)}</span></p>`);
+  }
+  if (ctx.topic) {
+    parts.push(`<p style="margin:0 0.5em 8px;padding:0;text-align:center;line-height:2em;"><span style="display:inline-block;padding:3px 12px;font-size:13px;color:#fff;background:${ctx.topic_chip_bg};letter-spacing:2px;">${escapeHtml(ctx.topic)}</span></p>`);
+  }
+  const titleColor = ctx.titleColor || ctx.primary;
+  parts.push(`<p style="margin:14px 0.5em 6px;padding:0;text-align:center;line-height:1.5;"><span style="font-size:${ctx.titleSize};color:${titleColor};font-weight:bold;">${escapeHtml(article.title)}</span></p>`);
+  if (ctx.tagline && ctx.tagline !== false) {
+    parts.push(`<p style="margin:0 0.5em 8px;padding:0;text-align:center;line-height:2em;"><span style="font-size:15px;color:${ctx.muted};">${escapeHtml(ctx.tagline)}</span></p>`);
+  }
+  parts.push(`<p style="margin:10px 0.5em 22px;padding:0;text-align:center;line-height:1;"><span style="display:inline-block;width:40px;height:2px;background:${ctx.accent};"></span></p>`);
+  return parts.join("\n");
+}
+
+function renderHeroMinimal(article, ctx) {
+  const parts = [];
+  if (article.subtitle) {
+    parts.push(`<p style="margin:0 0.5em 8px;padding:0;text-align:center;line-height:2em;"><span style="font-size:14px;color:#333;">副标题：${escapeHtml(article.subtitle)}</span></p>`);
+  }
+  parts.push(`<p style="margin:14px 0.5em 14px;padding:0;text-align:center;line-height:1.5;"><span style="font-size:${ctx.titleSize};color:${ctx.text};font-weight:bold;">${escapeHtml(article.title)}</span></p>`);
+  if (ctx.tagline && ctx.tagline !== false) {
+    parts.push(`<p style="margin:0 0.5em 8px;padding:0;text-align:center;line-height:2em;"><span style="font-size:15px;color:${ctx.muted};">${escapeHtml(ctx.tagline)}</span></p>`);
   }
   return parts.join("\n");
 }
 
 function renderKicker(kicker, ctx) {
-  const segments = kicker.split("|");
-  const accent = ctx.accent;
+  const segments = String(kicker).split("|");
   return segments.map((seg, i) => {
     const isLast = i === segments.length - 1;
     if (isLast && /^[。.！!？?]+$/.test(seg.trim())) {
-      return `<span style="font-size:18px;color:#666;">${escapeHtml(seg)}</span>`;
+      return `<span style="font-size:18px;color:${ctx.muted};">${escapeHtml(seg)}</span>`;
     }
     const isAccent = i % 2 === 0;
     if (isAccent) {
-      return `<span style="font-size:18px;color:${accent};font-weight:bold;">${escapeHtml(seg)}</span>`;
+      return `<span style="font-size:18px;color:${ctx.accent};font-weight:bold;">${escapeHtml(seg)}</span>`;
     }
-    return `<span style="font-size:18px;color:#000;font-weight:bold;">${escapeHtml(seg)}</span>`;
+    return `<span style="font-size:18px;color:${ctx.text};font-weight:bold;">${escapeHtml(seg)}</span>`;
   }).join("");
 }
 
-function renderTopic(text) {
-  return `<p style="margin:18px 0.5em 8px;padding:0;text-align:center;line-height:1.6;"><span style="display:inline-block;padding:3px 12px;font-size:13px;color:#fff;background:rgb(60,60,60);letter-spacing:2px;">${escapeHtml(text)}</span></p>`;
-}
-
-function renderPullQuote(text, ctx) {
-  const stripped = text.replace(/^["「""'']+|["」""'']+$/g, "").trim();
-  return `<section style="margin:32px 0.5em 18px;padding:0 0 14px;border-bottom:1px solid rgba(0,0,0,0.08);line-height:1.6;"><p style="margin:0 0 6px;padding:0;line-height:1;"><span style="font-size:36px;color:${ctx.accent};font-weight:bold;font-family:Georgia,'Times New Roman',serif;">"</span></p><p style="margin:0;padding:0;line-height:1.7;"><span style="font-size:19px;color:#111;font-weight:bold;">${escapeHtml(stripped)}</span></p></section>`;
-}
+// ----- Chapter -----
 
 function renderChapter(index, text, ctx) {
-  if (ctx.isInterview) {
-    return `<section style="margin:36px 0.5em 18px;padding:0;line-height:1.5;"><span style="display:inline-block;padding-bottom:6px;border-bottom:2px solid ${ctx.accent};font-size:20px;color:#111;font-weight:bold;">${escapeHtml(text)}</span></section>`;
+  if (ctx.chapterTemplate === "underline-accent") {
+    return `<section style="margin:36px 0.5em 18px;padding:0;line-height:1.5;"><span style="display:inline-block;padding-bottom:6px;border-bottom:2px solid ${ctx.accent};font-size:20px;color:${ctx.text};font-weight:bold;">${escapeHtml(text)}</span></section>`;
   }
+  const showNumber = ctx.chapterShowNumber;
   const number = String(index).padStart(2, "0");
-  const label = `${number} ${escapeHtml(text)}`;
-  return `<section style="margin:28px 0.5em 18px;padding:0;border-bottom:1px solid #000;line-height:1.4;"><span style="display:inline-block;margin-bottom:-1px;border-bottom:6px solid rgb(249,110,87);font-size:24px;color:rgb(249,110,87);font-weight:bold;">${label}</span></section>`;
+  const label = showNumber ? `${number} ${escapeHtml(text)}` : escapeHtml(text);
+  return `<section style="margin:28px 0.5em 18px;padding:0;border-bottom:1px solid #000;line-height:1.4;"><span style="display:inline-block;margin-bottom:-1px;border-bottom:6px solid ${ctx.primary};font-size:${ctx.chapterFontSize};color:${ctx.primary};font-weight:bold;">${label}</span></section>`;
 }
 
-function renderSubheading(text) {
-  return `<p style="margin:22px 0.5em 10px;padding:0;line-height:2em;"><span style="font-size:18px;color:#000;font-weight:bold;text-decoration:underline 2px rgb(248,206,64);text-underline-offset:5px;">${escapeHtml(text)}</span></p>`;
+// ----- Pull quote -----
+
+function renderPullQuote(text, ctx) {
+  const stripped = text.replace(/^["「“”‘’]+|["」“”‘’]+$/g, "").trim();
+  return `<section style="margin:32px 0.5em 18px;padding:0 0 14px;border-bottom:1px solid ${ctx.divider};line-height:1.6;"><p style="margin:0 0 6px;padding:0;line-height:1;"><span style="font-size:36px;color:${ctx.accent};font-weight:bold;font-family:Georgia,'Times New Roman',serif;">"</span></p><p style="margin:0;padding:0;line-height:1.7;"><span style="font-size:${ctx.pullQuoteFontSize};color:${ctx.primary};font-weight:bold;">${escapeHtml(stripped)}</span></p></section>`;
 }
+
+// ----- Subheading -----
+
+function renderSubheading(text, ctx) {
+  return `<p style="margin:22px 0.5em 10px;padding:0;line-height:2em;"><span style="font-size:18px;color:${ctx.text};font-weight:bold;text-decoration:underline 2px ${ctx.underline_yellow};text-underline-offset:5px;">${escapeHtml(text)}</span></p>`;
+}
+
+// ----- Paragraph -----
 
 function renderParagraph(text, ctx) {
-  return `<p style="${styles.p}">${renderInline(text, ctx)}</p>`;
+  return `<p style="margin:0 0.5em 10px;padding:0;line-height:2em;color:${ctx.text};">${renderInline(text, ctx)}</p>`;
 }
 
-function renderPlaceholder(text) {
-  return `<section style="${styles.placeholder}"><span style="font-size:14px;color:#888;">【占位：请在公众号后台插入对应素材】</span><br><span style="font-size:18px;color:rgb(217,33,66);font-weight:bold;background-color:rgb(255,254,213);">${escapeHtml(text)}</span></section>`;
+// ----- Placeholder -----
+
+function renderPlaceholder(text, ctx) {
+  return `<section style="margin:18px 0.5em;padding:22px 14px;border:1px dashed ${ctx.placeholder_border};text-align:center;line-height:2em;background:${ctx.placeholder_bg};"><span style="font-size:14px;color:#888;">【占位：请在公众号后台插入对应素材】</span><br><span style="font-size:18px;color:${ctx.placeholder_text};font-weight:bold;background-color:${ctx.placeholder_highlight};">${escapeHtml(text)}</span></section>`;
 }
+
+// ----- Quote box -----
 
 function renderQuote(lines, ctx) {
   const body = lines.map((line) => `<p style="margin:0 0 8px;padding:0;">${renderInline(line, ctx)}</p>`).join("\n");
-  return `<section style="${styles.quote}">${body}</section>`;
+  return `<section style="margin:22px 0.5em;padding:16px 18px;border-left:4px solid ${ctx.primary};background:${ctx.primary_soft};line-height:2em;">${body}</section>`;
 }
+
+// ----- List -----
 
 function renderList(items, ctx) {
   const body = items.map((item, index) => {
     const number = String(index + 1).padStart(2, "0");
-    return `<p style="margin:0 0 8px;padding:0;"><span style="color:#000;">${number}　${renderInline(item, ctx)}</span></p>`;
+    return `<p style="margin:0 0 8px;padding:0;"><span style="color:${ctx.text};">${number}　${renderInline(item, ctx)}</span></p>`;
   }).join("\n");
-  return `<section style="${styles.list}">${body}</section>`;
+  return `<section style="margin:16px 0.5em 22px;padding:16px 18px;border:1px solid ${ctx.primary_border};background:${ctx.primary_soft};line-height:2em;">${body}</section>`;
 }
+
+// ----- Table -----
 
 function renderTable(rows, ctx) {
   if (rows.length < 2) return "";
@@ -379,10 +551,12 @@ function renderTable(rows, ctx) {
       const value = row[cellIndex] || "";
       return `${escapeHtml(name)}：${renderInline(value, ctx)}`;
     }).join("<br>");
-    return `<p style="margin:0 0 10px;padding:0;"><span style="color:#000;">${String(index + 1).padStart(2, "0")}　${cells}</span></p>`;
+    return `<p style="margin:0 0 10px;padding:0;"><span style="color:${ctx.text};">${String(index + 1).padStart(2, "0")}　${cells}</span></p>`;
   }).join("\n");
-  return `<section style="${styles.list}">${rendered}</section>`;
+  return `<section style="margin:16px 0.5em 22px;padding:16px 18px;border:1px solid ${ctx.primary_border};background:${ctx.primary_soft};line-height:2em;">${rendered}</section>`;
 }
+
+// ----- Inline -----
 
 function renderInline(text, ctx) {
   let safe = escapeHtml(text);
@@ -397,6 +571,10 @@ function renderInline(text, ctx) {
   }
   return safe;
 }
+
+// ============================================================
+// 工具
+// ============================================================
 
 function stripInline(text) {
   return text.replace(/\*\*/g, "").replace(/<[^>]+>/g, "").trim();
