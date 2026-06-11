@@ -1,0 +1,4 @@
+interface:
+  display_name: "WeChat Publication Layout"
+  short_description: "Generate WeChat-safe publication layouts"
+  default_prompt: "把文章内容排成微信公众号可复制的安全版 HTML，并保留素材占位清单。"
